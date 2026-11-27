@@ -245,7 +245,7 @@ async function load() {
 
   $("updated").textContent = `Updated ${new Date().toLocaleString("en-AU", { timeZone: "Australia/Sydney", dateStyle: "medium", timeStyle: "short" })}. Figures cover the last 60 days.`;
   $("login").hidden = true; $("stats").hidden = false;
-  showSite(curSite);
+  showSite(curSite, $("day").value);
 }
 
 /* ===== Opens and half-hour usage (from usage.js on each site) =====
@@ -257,8 +257,8 @@ const usageCache = {};
 let appPhones = {};          // Events app: phones per day from the existing counter
 let curSite = "app";
 
-async function fetchUsage(site, token) {
-  if (usageCache[site]) return usageCache[site];
+async function fetchUsage(site, token, fresh) {
+  if (usageCache[site] && !fresh) return usageCache[site];
   const dates = [...Array(USAGE_DAYS)].map((_, i) => sydDate(new Date(Date.now() - i * 86400000)));
   const base = `projects/${FB_PROJECT}/databases/(default)/documents/usage/`;
   const r = await fetch(`https://firestore.googleapis.com/v1/projects/${FB_PROJECT}/databases/(default)/documents:batchGet`, {
@@ -321,13 +321,13 @@ function showDay(date) {
     .map(w => `<tr><td>${w[0]}</td><td>${w[1]}</td><td>${w[2]}</td></tr>`).join("");
 }
 
-async function showSite(site) {
+async function showSite(site, keepDay) {
   curSite = site;
   document.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", b.dataset.site === site));
   $("appblock").hidden = site !== "app"; $("wayscard").hidden = site === "app";
   const token = await ATP_AUTH.token(); if (!token) return showLogin();
   let U;
-  try { U = await fetchUsage(site, token); }
+  try { U = await fetchUsage(site, token, true); }
   catch (e) { $("read-half").textContent = "Couldn't load the usage numbers. Check your connection and try again."; return; }
   const has = d => U.byDate[d] || (site === "app" && appPhones[d]);
   const withData = U.dates.filter(has);
@@ -339,10 +339,13 @@ async function showSite(site) {
   barChart($("days14"), $("read-days"), ph, last14.map((d, i) => i % 2 === 1 ? String(Number(d.slice(8))) : ""),
     last14.map((d, i) => `${fmtDay(d)}: ${ph[i]} phone${ph[i] === 1 ? "" : "s"}, ${op[i]} open${op[i] === 1 ? "" : "s"}`),
     { T: 12, B: 162, grid: 2, pad: 3, hint: "Tap a day to see its phones and opens." });
-  showDay(today);
+  const want = keepDay && list.includes(keepDay) ? keepDay : today;
+  $("day").value = want; showDay(want);
 }
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => showSite(b.dataset.site)));
 $("day").addEventListener("change", e => showDay(e.target.value));
+// Fresh numbers when you come back to this page (e.g. after opening a site to test).
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("stats").hidden) { load(); } });
 
 load();
 </script>
