@@ -116,11 +116,6 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
       <div class="stat"><b id="s-new">–</b><span>New installs</span><small>First home-screen open, last 7 days</small></div>
     </div>
     <div class="card">
-      <h2>Phones per day, last 14 days</h2>
-      <div class="chart" id="chart"></div>
-      <div class="days" id="days"></div>
-    </div>
-    <div class="card">
       <h2>Installed by phone type</h2>
       <div class="split" id="split"></div>
     </div>
@@ -152,6 +147,7 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
           <thead><tr><th>Way in</th><th>Phones</th><th>Opens</th></tr></thead>
           <tbody id="ways"></tbody>
         </table>
+        <p class="note">A phone that came both ways that day is counted in both rows.</p>
       </div>
       <p class="note" id="u-note" hidden></p>
     </section>
@@ -235,11 +231,11 @@ async function load() {
   $("s-web").textContent = [...anyDevice].filter(d => !appDevice.has(d)).length;
   $("s-new").textContent = [...installed.values()].filter(v => v.first >= weekStart).length;
 
-  const perDay = days.map(d => distinct(r => r.date === d));
-  const max = Math.max(1, ...perDay);
-  $("chart").innerHTML = perDay.map((n, i) =>
-    `<div class="bar${days[i] === today ? " today" : ""}" title="${days[i]}: ${n}"><em>${n || ""}</em><i style="height:${(n / max) * 100}%"></i></div>`).join("");
-  $("days").innerHTML = days.map(d => `<span>${Number(d.slice(8))}</span>`).join("");
+  // Phones per day for the Events app come from the existing counter, which has
+  // the full history; the new usage tallies add the opens.
+  appPhones = {};
+  rows.forEach(r => { if (r.date && r.device) (appPhones[r.date] = appPhones[r.date] || new Set()).add(r.device); });
+  Object.keys(appPhones).forEach(d => appPhones[d] = appPhones[d].size);
 
   const counts = { ios: 0, android: 0, other: 0 };
   installed.forEach(v => { counts[v.platform] = (counts[v.platform] || 0) + 1; });
@@ -258,6 +254,7 @@ const USAGE_DAYS = 60;
 const EVENT_DAYS = { intraclub: ["2026-12-13"], atpvsps: ["2027-01-31"] };   // shown with an "Event day" tag
 const HALF = []; for (let h = 6; h < 22; h++) HALF.push(String(h).padStart(2, "0") + ":00", String(h).padStart(2, "0") + ":30");
 const usageCache = {};
+let appPhones = {};          // Events app: phones per day from the existing counter
 let curSite = "app";
 
 async function fetchUsage(site, token) {
@@ -309,7 +306,8 @@ function barChart(svg, readout, vals, labels, texts, opts) {
 
 function showDay(date) {
   const U = usageCache[curSite]; if (!U) return;
-  const d = U.byDate[date] || { opens: 0, phones: 0, viaApp: 0, direct: 0, phonesViaApp: 0, phonesDirect: 0, half: {} };
+  const d = Object.assign({ opens: 0, phones: 0, viaApp: 0, direct: 0, phonesViaApp: 0, phonesDirect: 0, half: {} }, U.byDate[date]);
+  if (curSite === "app") d.phones = appPhones[date] || 0;
   $("evtag").hidden = !(EVENT_DAYS[curSite] || []).includes(date);
   $("u-phones").textContent = d.phones; $("u-opens").textContent = d.opens;
   const vals = HALF.map(t => d.half[t] || 0);
@@ -331,12 +329,13 @@ async function showSite(site) {
   let U;
   try { U = await fetchUsage(site, token); }
   catch (e) { $("read-half").textContent = "Couldn't load the usage numbers. Check your connection and try again."; return; }
-  const withData = U.dates.filter(d => U.byDate[d]);
+  const has = d => U.byDate[d] || (site === "app" && appPhones[d]);
+  const withData = U.dates.filter(has);
   const today = U.dates[0];
   const list = [today, ...withData.filter(d => d !== today)];
-  $("day").innerHTML = list.map(d => `<option value="${d}">${d === today ? "Today, " : ""}${fmtDay(d)}${(EVENT_DAYS[site] || []).includes(d) ? " (event day)" : ""}${U.byDate[d] ? "" : " (no opens yet)"}</option>`).join("");
+  $("day").innerHTML = list.map(d => `<option value="${d}">${d === today ? "Today, " : ""}${fmtDay(d)}${(EVENT_DAYS[site] || []).includes(d) ? " (event day)" : ""}${has(d) ? "" : " (no opens yet)"}</option>`).join("");
   const last14 = U.dates.slice(0, 14).reverse();
-  const ph = last14.map(d => U.byDate[d]?.phones || 0), op = last14.map(d => U.byDate[d]?.opens || 0);
+  const ph = last14.map(d => site === "app" ? (appPhones[d] || 0) : (U.byDate[d]?.phones || 0)), op = last14.map(d => U.byDate[d]?.opens || 0);
   barChart($("days14"), $("read-days"), ph, last14.map((d, i) => i % 2 === 1 ? String(Number(d.slice(8))) : ""),
     last14.map((d, i) => `${fmtDay(d)}: ${ph[i]} phone${ph[i] === 1 ? "" : "s"}, ${op[i]} open${op[i] === 1 ? "" : "s"}`),
     { T: 12, B: 162, grid: 2, pad: 3, hint: "Tap a day to see its phones and opens." });
